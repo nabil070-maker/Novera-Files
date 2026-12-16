@@ -1,16 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::Emitter;
-use tauri_plugin_updater::UpdaterExt;
+
+const REPO: &str = "nabil070-maker/Novera-Files";
 
 #[derive(Serialize)]
 struct Entry {
@@ -219,46 +221,131 @@ fn paste_items(paths: Vec<String>, dest: String, cut: bool) -> Result<Vec<String
     Ok(made)
 }
 
-/* ---------------- auto-updater (GitHub Releases) ---------------- */
+/* ---------------- auto-updater (public GitHub Releases, no keys) ---------------- */
 
-#[tauri::command]
-async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
-    let update = app
-        .updater()
+struct Latest {
+    version: String,
+    notes: String,
+    url: String,
+    sha256: Option<String>,
+}
+
+fn newer(remote: &str, local: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.trim_start_matches('v')
+            .split('.')
+            .map(|p| {
+                p.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<u64>()
+                    .unwrap_or(0)
+            })
+            .collect()
+    };
+    let (r, l) = (parse(remote), parse(local));
+    for i in 0..r.len().max(l.len()) {
+        let a = r.get(i).copied().unwrap_or(0);
+        let b = l.get(i).copied().unwrap_or(0);
+        if a != b {
+            return a > b;
+        }
+    }
+    false
+}
+
+fn http() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("Novera-Files-Updater")
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+async fn fetch_latest() -> Result<Option<Latest>, String> {
+    let json: serde_json::Value = http()?
+        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
         .map_err(|e| e.to_string())?
-        .check()
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(update.map(|u| UpdateInfo {
-        version: u.version.clone(),
-        notes: u.body.clone().unwrap_or_default(),
+
+    let tag = json["tag_name"].as_str().unwrap_or_default().to_string();
+    if !newer(&tag, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let asset = json["assets"].as_array().and_then(|list| {
+        list.iter()
+            .find(|a| a["name"].as_str().map_or(false, |n| n.ends_with("setup.exe")))
+    });
+    let Some(asset) = asset else { return Ok(None) };
+    Ok(Some(Latest {
+        version: tag.trim_start_matches('v').to_string(),
+        notes: json["body"].as_str().unwrap_or_default().to_string(),
+        url: asset["browser_download_url"].as_str().unwrap_or_default().to_string(),
+        sha256: asset["digest"]
+            .as_str()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .map(str::to_string),
     }))
 }
 
 #[tauri::command]
+async fn check_update() -> Result<Option<UpdateInfo>, String> {
+    Ok(fetch_latest().await?.map(|l| UpdateInfo { version: l.version, notes: l.notes }))
+}
+
+#[tauri::command]
 async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
-        let mut done: usize = 0;
-        update
-            .download_and_install(
-                |chunk, total| {
-                    done += chunk;
-                    let _ = app.emit("update-progress", (done, total));
-                },
-                || {},
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        // On Windows the installer takes over and relaunches the app itself.
-        app.restart();
+    let latest = fetch_latest().await?.ok_or("You're already up to date.")?;
+    let mut resp = http()?
+        .get(&latest.url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?;
+    let total = resp.content_length();
+
+    let dir = std::env::temp_dir().join("NoveraFilesUpdate");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file_path = dir.join("Novera-Files-setup.exe");
+    let mut file = fs::File::create(&file_path).map_err(|e| e.to_string())?;
+
+    let mut hasher = Sha256::new();
+    let mut done: usize = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        hasher.update(&chunk);
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        done += chunk.len();
+        let _ = app.emit("update-progress", (done, total));
     }
+    drop(file);
+
+    if let Some(want) = latest.sha256 {
+        let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if !got.eq_ignore_ascii_case(&want) {
+            let _ = fs::remove_file(&file_path);
+            return Err("The download was corrupted. Please try again.".into());
+        }
+    }
+
+    // Run the installer (per-user, shows a small progress bar, relaunches the app), then quit.
+    Command::new(&file_path)
+        .args(["/P", "/R", "/UPDATE"])
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    app.exit(0);
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, places, initial_path, read_text, open_path, reveal_path,
             new_folder, rename_path, trash_paths, paste_items, check_update, install_update

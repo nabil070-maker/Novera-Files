@@ -27,7 +27,6 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "createUpdaterArtifacts": true,
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "shortDescription": "A fast, minimal file explorer for Windows 11",
     "windows": {
@@ -36,15 +35,6 @@
         "installerIcon": "icons/icon.ico",
         "displayLanguageSelector": false
       }
-    }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "REPLACE_WITH_CONTENTS_OF_novera.key.pub",
-      "endpoints": [
-        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
-      ],
-      "windows": { "installMode": "passive" }
     }
   }
 }
