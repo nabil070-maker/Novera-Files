@@ -1,7 +1,8 @@
 name: Release Novera Files
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["src-tauri/**", "ui/**", ".github/workflows/release.yml"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -10,28 +11,42 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+
+      - name: Read version and check if already released
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          git fetch --tags --quiet
+          if (git tag -l "v$v") { "skip=true" >> $env:GITHUB_OUTPUT } else { "skip=false" >> $env:GITHUB_OUTPUT }
+
+      - if: steps.ver.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - if: steps.ver.outputs.skip != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Install Tauri CLI
+      - name: Install Tauri CLI (build machine only)
+        if: steps.ver.outputs.skip != 'true'
         shell: pwsh
         run: |
           if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
             cargo install tauri-cli --version "^2" --locked
           }
 
-      - uses: tauri-apps/tauri-action@v0
+      - if: steps.ver.outputs.skip != 'true'
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: cargo tauri
-          tagName: ${{ github.ref_name }}
-          releaseName: "Novera Files ${{ github.ref_name }}"
-          releaseBody: "Download the installer below (Novera Files_x64-setup.exe). Existing installs update themselves automatically."
+          tagName: v${{ steps.ver.outputs.version }}
+          releaseName: "Novera Files v${{ steps.ver.outputs.version }}"
+          releaseBody: "Download and run the setup .exe below. Installed copies update themselves automatically."
           releaseDraft: false
           prerelease: false
+          uploadUpdaterJson: false
           args: --bundles nsis
