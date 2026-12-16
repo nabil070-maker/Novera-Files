@@ -13,21 +13,44 @@
         <button class="light yellow" id="w-min"></button>
         <button class="light green" id="w-max"></button>
       </div>
+      <button class="tb" id="tog-side" data-ic="sidebar" title="Toggle sidebar"></button>
       <div class="navbtns">
-        <button id="back" title="Back (Alt+←)">‹</button>
-        <button id="fwd" title="Forward (Alt+→)">›</button>
-        <button id="up" title="Up (Backspace)">↑</button>
+        <button class="tb" id="back" data-ic="chevl" title="Back (Alt+←)"></button>
+        <button class="tb" id="fwd" data-ic="chevr" title="Forward (Alt+→)"></button>
+        <button class="tb" id="up" data-ic="up" title="Enclosing folder (Backspace)"></button>
       </div>
-      <nav id="crumbs"></nav>
-      <input id="search" placeholder="Search" spellcheck="false" />
-      <button id="view" title="Toggle view">▦</button>
+      <div id="title" data-tauri-drag-region></div>
+      <div class="spacer" data-tauri-drag-region></div>
+      <div class="seg">
+        <button id="v-grid" data-ic="grid" title="Icons"></button>
+        <button id="v-list" data-ic="list" title="List"></button>
+      </div>
+      <button class="tb" id="tog-pane" data-ic="pane" title="Preview pane (Ctrl+Shift+P)"></button>
+      <button class="tb" id="new-folder" data-ic="newfolder" title="New folder (Ctrl+Shift+N)"></button>
+      <label class="search"><span data-ic="search"></span><input id="search" placeholder="Search" spellcheck="false" /></label>
     </header>
 
-    <aside id="side"><img src="logo.png" class="brand" alt="" /></aside>
-    <main id="files" class="grid"></main>
-    <footer id="status"></footer>
+    <div id="body">
+      <aside id="side"><img src="logo.png" class="brand" alt="" /></aside>
+      <section id="main">
+        <div id="colhead" class="row" hidden>
+          <span data-k="name">Name</span><span data-k="modified">Date Modified</span>
+          <span data-k="size">Size</span><span data-k="kind">Kind</span>
+        </div>
+        <div id="files" tabindex="0"></div>
+      </section>
+      <aside id="pane" hidden></aside>
+    </div>
+
+    <footer id="foot">
+      <nav id="crumbs"></nav>
+      <span id="status"></span>
+      <button id="ver" title="Check for updates"></button>
+    </footer>
   </div>
 
+  <div id="menu" hidden></div>
+  <div id="update" hidden></div>
   <div id="ql" hidden>
     <div id="ql-panel">
       <div id="ql-bar"><span id="ql-title"></span></div>
